@@ -1,98 +1,140 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+import { useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  RefreshControl,
+  SafeAreaView,
+  Text,
+  View,
+  useColorScheme,
+} from "react-native";
+import { fetchCoins } from "../api/coinmarketcap";
+import { CoinItem } from "../components/CoinItem";
+import { ErrorMessage } from "../components/ErrorMessage";
+import { SearchBar } from "../components/SearchBar";
+import { useFavorites } from "../hooks/useFavorites";
 
 export default function HomeScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
+  const router = useRouter();
+  const navigation = useNavigation();
+  const scheme = useColorScheme();
+  const isDark = scheme === "dark";
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
+  const [coins, setCoins] = useState<any[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>("");
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+  const { favorites, refreshFavorites } = useFavorites();
 
-        {Platform.OS === 'web' && <WebBadge />}
+  const loadCoins = useCallback(async (isARefresh = false) => {
+    if (!isARefresh) setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchCoins();
+      setCoins(data);
+    } catch (err: any) {
+      setError(err?.message || "Failed to load cryptocurrency rates.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCoins();
+  }, [loadCoins]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener("focus", () => {
+      refreshFavorites();
+    });
+    return unsubscribe;
+  }, [navigation, refreshFavorites]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadCoins(true);
+    refreshFavorites();
+  }, [loadCoins, refreshFavorites]);
+
+  const filteredCoins = coins.filter((coin) => {
+    const query = searchQuery.toLowerCase().trim();
+    if (!query) return true;
+    return (
+      coin.name.toLowerCase().includes(query) ||
+      coin.symbol.toLowerCase().includes(query)
+    );
+  });
+
+  const handleCoinPress = (coinId: string) => {
+    router.push({
+      pathname: "/details/[id]",
+      params: { id: coinId },
+    });
+  };
+
+  if (loading) {
+    return (
+      <View
+        style={{ flex: 1 }}
+        className="justify-center items-center bg-gray-50 dark:bg-gray-900"
+      >
+        <ActivityIndicator
+          size="large"
+          color={isDark ? "#6366F1" : "#4F46E5"}
+        />
+        <Text className="mt-3 text-sm font-medium text-gray-500 dark:text-gray-400">
+          Loading live cryptocurrency data...
+        </Text>
+      </View>
+    );
+  }
+
+  if (error && coins.length === 0) {
+    return (
+      <SafeAreaView style={{ flex: 1 }} className="bg-gray-50 dark:bg-gray-900">
+        <ErrorMessage message={error} onRetry={() => loadCoins()} />
       </SafeAreaView>
-    </ThemedView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={{ flex: 1 }} className="bg-gray-50 dark:bg-gray-900">
+      <SearchBar value={searchQuery} onChangeText={setSearchQuery} />
+
+      <FlatList
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingVertical: 8, flexGrow: 1 }}
+        data={filteredCoins}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <CoinItem
+            coin={item}
+            isFavorite={favorites.includes(item.id)}
+            onPress={() => handleCoinPress(item.id)}
+          />
+        )}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={isDark ? "#6366F1" : "#4F46E5"}
+            colors={[isDark ? "#6366F1" : "#4F46E5"]}
+          />
+        }
+        ListEmptyComponent={
+          <View className="p-5 items-center">
+            <Text className="text-base text-center text-gray-500 dark:text-gray-400">
+              No matching coins found for "{searchQuery}"
+            </Text>
+          </View>
+        }
+      />
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
-  },
-  title: {
-    textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
-  },
-});

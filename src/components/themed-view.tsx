@@ -1,16 +1,12 @@
 import { View, type ViewProps } from 'react-native';
 
-import { ThemeColor } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
-
 export type ThemedViewProps = ViewProps & {
-  lightColor?: string;
-  darkColor?: string;
-  type?: ThemeColor;
+  className?: string;
 };
 
-export function ThemedView({ style, lightColor, darkColor, type, ...otherProps }: ThemedViewProps) {
-  const theme = useTheme();
+export function ThemedView({ style, className = '', ...otherProps }: ThemedViewProps) {
+  const defaultBg = className.includes('bg-') ? '' : 'bg-white dark:bg-gray-900';
 
-  return <View style={[{ backgroundColor: theme[type ?? 'background'] }, style]} {...otherProps} />;
+  return <View className={`${defaultBg} ${className}`} style={style} {...otherProps} />;
 }
+
